@@ -3,9 +3,9 @@
 # Termcap Auto Wizard
 # Interactive LESS_TERMCAP color picker for readable man pages.
 
-set -u
+set -uo pipefail
 
-VERSION="0.1.0"
+VERSION="0.2.0"
 
 show_help() {
   cat <<'EOF_HELP'
@@ -67,9 +67,9 @@ detect_color_mode() {
 print_detection() {
   local mode="$1"
 
-  echo "=============================="
+  echo "==============================" >&2
   echo "Detecting terminal capabilities"
-  echo "=============================="
+  echo "==============================" >&2
   echo "Detected: $mode"
 
   case "$mode" in
@@ -86,7 +86,7 @@ generate_rgb_list() {
   for r in 0 64 128 192 255; do
     for g in 0 64 128 192 255; do
       for b in 0 64 128 192 255; do
-        printf "%03d,%03d,%03d\t\e[48;2;%d;%d;%dm   \e[0m\n" "$r" "$g" "$b" "$r" "$g" "$b"
+        printf "%d;%d;%d\t\e[48;2;%d;%d;%dm   \e[0m\n" "$r" "$g" "$b" "$r" "$g" "$b"
       done
     done
   done
@@ -106,6 +106,10 @@ pick_color() {
     exit 1
   fi
 
+  if [[ ! "$rgb" =~ ^([0-9]{1,3}\;){2}[0-9]{1,3}$ ]]; then
+    echo "Invalid RGB selection." >&2
+    return 1
+  fi
   echo "$rgb"
 }
 
@@ -155,29 +159,41 @@ run_wizard() {
   local mode
   declare -A colors
 
-  need_command fzf || exit 1
   need_command tput || exit 1
 
   mode="$(detect_color_mode)"
 
-  print_detection "$mode"
-  echo
-  echo "=============================="
-  echo "LESS_TERMCAP RGB Color Picker"
-  echo "=============================="
-  echo "You will be prompted to select colors for man page text styles."
-  read -r -p "Press Enter to start."
+  print_detection "$mode" >&2
+  if [[ "$mode" != truecolor ]]; then
+    echo "Using a compatible preset; the RGB picker requires true color." >&2
+    print_presets | awk -v mode="$mode" '
+      /^24-bit true color:/ {active=(mode=="truecolor")}
+      /^256-color terminal:/ {active=(mode=="256color")}
+      /^16-color terminal:/ {active=(mode=="16color")}
+      /^8-color fallback:/ {active=(mode=="8color" || mode=="unknown")}
+      active && /^export / {print}
+    '
+    return 0
+  fi
+  [[ -t 0 && -t 2 ]] || { echo "Interactive mode requires a terminal." >&2; return 1; }
+  need_command fzf || return 1
+  echo >&2
+  echo "==============================" >&2
+  echo "LESS_TERMCAP RGB Color Picker" >&2
+  echo "==============================" >&2
+  echo "You will be prompted to select colors for man page text styles." >&2
+  read -r -p "Press Enter to start." || return 1
 
-  colors[mb]="$(pick_color "LESS_TERMCAP_mb blinking")"
-  colors[md]="$(pick_color "LESS_TERMCAP_md bold")"
-  colors[us]="$(pick_color "LESS_TERMCAP_us underline")"
-  colors[so_fg]="$(pick_color "LESS_TERMCAP_so foreground")"
-  colors[so_bg]="$(pick_color "LESS_TERMCAP_so background")"
+  colors[mb]="$(pick_color "LESS_TERMCAP_mb blinking")" || return 1
+  colors[md]="$(pick_color "LESS_TERMCAP_md bold")" || return 1
+  colors[us]="$(pick_color "LESS_TERMCAP_us underline")" || return 1
+  colors[so_fg]="$(pick_color "LESS_TERMCAP_so foreground")" || return 1
+  colors[so_bg]="$(pick_color "LESS_TERMCAP_so background")" || return 1
 
   echo
-  echo "=============================="
-  echo "Your custom LESS_TERMCAP theme"
-  echo "=============================="
+  echo "==============================" >&2
+  echo "Your custom LESS_TERMCAP theme" >&2
+  echo "==============================" >&2
   echo
   echo "export LESS_TERMCAP_mb=\$'\e[1;38;2;${colors[mb]}m'"
   echo "export LESS_TERMCAP_md=\$'\e[1;38;2;${colors[md]}m'"
@@ -187,7 +203,7 @@ run_wizard() {
   echo "export LESS_TERMCAP_se=\$'\e[0m'"
   echo "export LESS_TERMCAP_ue=\$'\e[0m'"
   echo
-  echo "Paste the block above into ~/.bashrc and run: source ~/.bashrc"
+  echo "Paste the block above into ~/.bashrc and run: source ~/.bashrc" >&2
 }
 
 case "${1:-}" in
@@ -209,3 +225,4 @@ case "${1:-}" in
     exit 2
     ;;
 esac
+

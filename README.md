@@ -1,87 +1,57 @@
 # Termcap Auto Wizard
 
-**Termcap Auto Wizard** is a Bash-based terminal color wizard for customizing `man` page styling through the `LESS_TERMCAP_*` environment variables.
+[![Checks](https://github.com/apakoning/TermcapAutoWizard/actions/workflows/checks.yml/badge.svg)](https://github.com/apakoning/TermcapAutoWizard/actions/workflows/checks.yml)
 
-It detects your terminal color capability and helps generate a copy-paste-ready export block for your shell configuration.
+Generate `LESS_TERMCAP_*` settings to make manual pages easier to read. The Bash wizard detects terminal colour support and selects a compatible preset. True-colour terminals also get an interactive RGB picker.
 
-## What it does
-
-- Detects terminal color support: 8-color, 16-color, 256-color, or 24-bit true color
-- Lets you interactively choose colors with `fzf`
-- Generates `LESS_TERMCAP_*` export lines for `~/.bashrc`
-- Includes readable presets for common terminal color modes
-- Helps make `man` pages easier to read
-
-## Requirements
-
-- Bash 4+
-- `fzf`
-- `tput`, usually provided by `ncurses`
-- A terminal emulator such as GNOME Terminal, Alacritty, xterm, or a TTY
-
-On RHEL-compatible systems:
+## Quick start
 
 ```bash
-sudo dnf install fzf ncurses
+git clone https://github.com/apakoning/TermcapAutoWizard.git
+cd TermcapAutoWizard
+bash termcap_auto_wizard.sh
 ```
 
-## Usage
+Requires Bash 4+ and `tput` (ncurses). The interactive true-colour picker also needs `fzf`; install it through your distribution's configured repositories. Non-true-colour terminals use presets without requiring `fzf`.
+
+## Commands
 
 ```bash
-chmod +x termcap_auto_wizard.sh
-./termcap_auto_wizard.sh
+bash termcap_auto_wizard.sh --help
+bash termcap_auto_wizard.sh --version
+bash termcap_auto_wizard.sh --preset
 ```
 
-Show help:
+`--preset` prints all four labelled themes: true colour, 256 colour, 16 colour and an 8-colour fallback. Copy only the export lines from the theme you want.
 
-```bash
-./termcap_auto_wizard.sh --help
-```
+With no option, the wizard uses `COLORTERM` and `tput colors` to select a mode. Unrecognised capabilities fall back to the 8-colour theme. On a Linux virtual console, an ANSI preset is generally the appropriate choice.
 
-Show version:
+## Apply a theme
 
-```bash
-./termcap_auto_wizard.sh --version
-```
-
-Print suggested presets without running the wizard:
-
-```bash
-./termcap_auto_wizard.sh --preset
-```
-
-## Applying the generated theme
-
-After the wizard prints your custom export block, paste it into `~/.bashrc`:
-
-```bash
-nano ~/.bashrc
-```
-
-Then reload your shell configuration:
+Review the generated lines and paste them into `~/.bashrc`, then reload:
 
 ```bash
 source ~/.bashrc
-```
-
-Open a man page to test it:
-
-```bash
 man ls
 ```
 
-## Project files
+An illustrative generated bold setting is:
 
-- `termcap_auto_wizard.sh` — main wizard script
-- `LICENSE` — MIT license
-- `.editorconfig` — editor formatting rules
-- `.gitattributes` — Git line-ending and diff rules
-- `Miscellaneous Scripts/` — extra CLI helper scripts
+```bash
+export LESS_TERMCAP_md=$'\e[1;38;2;64;192;255m'
+```
 
-## Notes
+The wizard prints settings; it does not modify your shell configuration. Colours depend on your terminal palette, pager and manual-page rendering. These variables apply to `less`-based manual viewing; other pagers may ignore them.
 
-The miscellaneous CLI scripts are useful experiments, but the main portfolio project is `termcap_auto_wizard.sh`.
+## Checks
+
+```bash
+bash -n termcap_auto_wizard.sh
+python3 -m unittest discover -s tests -v
+```
+
+Regression checks cover colour-mode fallback, valid RGB output and cancellation without modifying a real shell profile.
 
 ## License
 
-MIT License. See `LICENSE`.
+[MIT](LICENSE). Maintained by [Alain A.P. Koningverdraag](https://github.com/apakoning).
