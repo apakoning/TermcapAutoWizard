@@ -1,228 +1,183 @@
 #!/usr/bin/env bash
-
-# Termcap Auto Wizard
-# Interactive LESS_TERMCAP color picker for readable man pages.
-
+# Generate LESS_TERMCAP settings; never modify the user's shell profile.
 set -uo pipefail
-
-VERSION="0.2.0"
+VERSION="0.3.0"
 
 show_help() {
-  cat <<'EOF_HELP'
+  cat <<'HELP'
 Termcap Auto Wizard
 
-Usage:
-  ./termcap_auto_wizard.sh [option]
+Usage: ./termcap_auto_wizard.sh [option]
 
 Options:
   -h, --help       Show this help message
   -v, --version    Show version information
-  --preset         Print recommended presets and exit
+  --preset         Print all recommended presets and exit
+  --presets        Alias for --preset
 
-Description:
-  Termcap Auto Wizard helps you build LESS_TERMCAP_* environment variables
-  for colorful, readable man pages. It detects terminal color capability and,
-  when fzf is installed, lets you interactively select RGB colors.
+With no option, detect terminal colour support and print a compatible theme.
+True-colour terminals use an interactive RGB picker (fzf required).
+Requires Bash 4+ and tput (ncurses) for automatic detection.
 
-Requirements:
-  - Bash 4+
-  - fzf, for interactive color picking
-  - tput, normally provided by ncurses
-
-Use:
-  chmod +x termcap_auto_wizard.sh
-  ./termcap_auto_wizard.sh
-
-After the wizard prints the export block, paste it into ~/.bashrc and run:
+Review the export lines, paste them into ~/.bashrc, then run:
   source ~/.bashrc
-EOF_HELP
-}
 
-show_version() {
-  echo "Termcap Auto Wizard $VERSION"
+Prompts go to stderr; generated export lines go to stdout.
+HELP
 }
 
 need_command() {
-  local cmd="$1"
-  if ! command -v "$cmd" >/dev/null 2>&1; then
-    echo "Error: required command not found: $cmd" >&2
+  if ! command -v "$1" >/dev/null 2>&1; then
+    printf 'Error: required command not found: %s\n' "$1" >&2
     return 1
   fi
 }
 
 detect_color_mode() {
-  if [[ "${COLORTERM:-}" == *"truecolor"* || "${COLORTERM:-}" == *"24bit"* ]]; then
-    echo "truecolor"
-  elif tput colors >/dev/null 2>&1 && [[ "$(tput colors)" -ge 256 ]]; then
-    echo "256color"
-  elif tput colors >/dev/null 2>&1 && [[ "$(tput colors)" -ge 16 ]]; then
-    echo "16color"
-  elif tput colors >/dev/null 2>&1 && [[ "$(tput colors)" -ge 8 ]]; then
-    echo "8color"
+  local hint="${COLORTERM:-}" count
+  case "${hint,,}" in
+    *truecolor*|*24bit*) printf 'truecolor\n'; return 0 ;;
+  esac
+  # Query once; missing, failed or malformed terminfo falls back safely.
+  if ! count="$(tput colors 2>/dev/null)" || [[ ! "$count" =~ ^[0-9]{1,8}$ ]]; then
+    printf 'unknown\n'
+  elif (( 10#$count >= 256 )); then
+    printf '256color\n'
+  elif (( 10#$count >= 16 )); then
+    printf '16color\n'
+  elif (( 10#$count >= 8 )); then
+    printf '8color\n'
   else
-    echo "unknown"
+    printf 'unknown\n'
   fi
 }
 
-print_detection() {
-  local mode="$1"
-
-  echo "==============================" >&2
-  echo "Detecting terminal capabilities"
-  echo "==============================" >&2
-  echo "Detected: $mode"
-
-  case "$mode" in
-    truecolor) echo "Recommended: 24-bit true color theme" ;;
-    256color)  echo "Recommended: 256-color theme" ;;
-    16color)   echo "Recommended: 16-color ANSI theme" ;;
-    8color)    echo "Recommended: 8-color fallback theme" ;;
-    *)         echo "Could not determine color depth. Use the 8-color fallback theme." ;;
-  esac
-}
-
 generate_rgb_list() {
+  local steps=(0 64 128 192 255)
   local r g b
-  for r in 0 64 128 192 255; do
-    for g in 0 64 128 192 255; do
-      for b in 0 64 128 192 255; do
-        printf "%d;%d;%d\t\e[48;2;%d;%d;%dm   \e[0m\n" "$r" "$g" "$b" "$r" "$g" "$b"
+  for r in "${steps[@]}"; do
+    for g in "${steps[@]}"; do
+      for b in "${steps[@]}"; do
+        printf '%d;%d;%d\t\e[48;2;%d;%d;%dm   \e[0m\n' \
+          "$r" "$g" "$b" "$r" "$g" "$b"
       done
     done
   done
 }
 
+valid_rgb() {
+  [[ "$1" =~ ^([0-9]{1,3})\;([0-9]{1,3})\;([0-9]{1,3})$ ]] || return 1
+  (( 10#${BASH_REMATCH[1]} <= 255 &&
+     10#${BASH_REMATCH[2]} <= 255 &&
+     10#${BASH_REMATCH[3]} <= 255 ))
+}
+
 pick_color() {
-  local label="$1"
-  local rgb
-
-  echo >&2
-  echo "=== Select color for $label ===" >&2
-
-  rgb="$(generate_rgb_list | fzf --ansi --prompt="$label: " | cut -f1)"
-
-  if [[ -z "$rgb" ]]; then
-    echo "No selection made. Exiting." >&2
-    exit 1
-  fi
-
-  if [[ ! "$rgb" =~ ^([0-9]{1,3}\;){2}[0-9]{1,3}$ ]]; then
-    echo "Invalid RGB selection." >&2
+  local label="$1" selection rgb
+  printf '\n=== Select color for %s ===\n' "$label" >&2
+  if ! selection="$(generate_rgb_list | fzf --ansi --no-multi --prompt="$label: ")"; then
+    printf 'Color selection cancelled or failed.\n' >&2
     return 1
   fi
-  echo "$rgb"
+  # Strip the swatch without launching cut; reject empty or multiline output.
+  if [[ "$selection" == *$'\n'* ]]; then
+    printf 'Invalid multiline color selection.\n' >&2
+    return 1
+  fi
+  rgb="${selection%%$'\t'*}"
+  if ! valid_rgb "$rgb"; then
+    printf 'Invalid RGB selection.\n' >&2
+    return 1
+  fi
+  printf '%s\n' "$rgb"
+}
+
+print_export() {
+  # Escape the backslash for printf so the shell code contains literal \e.
+  printf "export LESS_TERMCAP_%s=\$'\\\\e[%sm'\n" "$1" "$2"
+}
+
+print_resets() {
+  local key
+  for key in me se ue; do print_export "$key" 0; done
+}
+
+print_theme() {
+  local mode="$1" key
+  local -A codes
+  case "$mode" in
+    truecolor) codes=([mb]='1;38;2;255;64;64' [md]='1;38;2;102;255;255'
+      [us]='1;38;2;128;255;128' [so]='1;48;2;0;0;128;38;2;255;255;0') ;;
+    256color) codes=([mb]='1;38;5;196' [md]='1;38;5;81'
+      [us]='1;38;5;112' [so]='1;48;5;18;38;5;226') ;;
+    16color) codes=([mb]='1;31' [md]='1;36' [us]='1;32' [so]='1;44;33') ;;
+    8color|unknown) codes=([mb]='1;31' [md]='1;37' [us]='1;32' [so]='7') ;;
+    *) printf 'Unknown theme: %s\n' "$mode" >&2; return 1 ;;
+  esac
+  for key in mb md us so; do print_export "$key" "${codes[$key]}"; done
+  print_resets
 }
 
 print_presets() {
-  cat <<'EOF_PRESETS'
-Suggested readable LESS_TERMCAP themes
-
-24-bit true color:
-export LESS_TERMCAP_mb=$'\e[1;38;2;255;64;64m'                 # blinking = bright red
-export LESS_TERMCAP_md=$'\e[1;38;2;102;255;255m'               # bold = light cyan
-export LESS_TERMCAP_us=$'\e[1;38;2;128;255;128m'               # underline = light green
-export LESS_TERMCAP_so=$'\e[1;48;2;0;0;128;38;2;255;255;0m'    # standout = yellow on navy
-export LESS_TERMCAP_me=$'\e[0m'
-export LESS_TERMCAP_se=$'\e[0m'
-export LESS_TERMCAP_ue=$'\e[0m'
-
-256-color terminal:
-export LESS_TERMCAP_mb=$'\e[1;38;5;196m'          # blinking = bright red
-export LESS_TERMCAP_md=$'\e[1;38;5;81m'           # bold = light cyan
-export LESS_TERMCAP_us=$'\e[1;38;5;112m'          # underline = light green
-export LESS_TERMCAP_so=$'\e[1;48;5;18;38;5;226m' # standout = yellow on navy
-export LESS_TERMCAP_me=$'\e[0m'
-export LESS_TERMCAP_se=$'\e[0m'
-export LESS_TERMCAP_ue=$'\e[0m'
-
-16-color terminal:
-export LESS_TERMCAP_mb=$'\e[1;31m'    # blinking = red
-export LESS_TERMCAP_md=$'\e[1;36m'    # bold = cyan
-export LESS_TERMCAP_us=$'\e[1;32m'    # underline = green
-export LESS_TERMCAP_so=$'\e[1;44;33m' # standout = yellow on blue
-export LESS_TERMCAP_me=$'\e[0m'
-export LESS_TERMCAP_se=$'\e[0m'
-export LESS_TERMCAP_ue=$'\e[0m'
-
-8-color fallback:
-export LESS_TERMCAP_mb=$'\e[1;31m'    # red
-export LESS_TERMCAP_md=$'\e[1;37m'    # white
-export LESS_TERMCAP_us=$'\e[1;32m'    # green
-export LESS_TERMCAP_so=$'\e[7m'       # reverse video
-export LESS_TERMCAP_me=$'\e[0m'
-export LESS_TERMCAP_se=$'\e[0m'
-export LESS_TERMCAP_ue=$'\e[0m'
-EOF_PRESETS
+  local mode
+  local -A headings=(
+    [truecolor]='24-bit true color' [256color]='256-color terminal'
+    [16color]='16-color terminal' [8color]='8-color fallback'
+  )
+  printf 'Suggested readable LESS_TERMCAP themes\n'
+  for mode in truecolor 256color 16color 8color; do
+    printf '\n%s:\n' "${headings[$mode]}"
+    print_theme "$mode" || return 1
+  done
 }
 
 run_wizard() {
-  local mode
-  declare -A colors
-
-  need_command tput || exit 1
-
+  local mode key
+  local -A colors prompts=(
+    [mb]='LESS_TERMCAP_mb blinking' [md]='LESS_TERMCAP_md bold'
+    [us]='LESS_TERMCAP_us underline' [so_fg]='LESS_TERMCAP_so foreground'
+    [so_bg]='LESS_TERMCAP_so background'
+  )
+  local target_keys=(mb md us so_fg so_bg)
+  need_command tput || return 1
   mode="$(detect_color_mode)"
-
-  print_detection "$mode" >&2
+  printf 'Detected terminal color mode: %s\n' "$mode" >&2
   if [[ "$mode" != truecolor ]]; then
-    echo "Using a compatible preset; the RGB picker requires true color." >&2
-    print_presets | awk -v mode="$mode" '
-      /^24-bit true color:/ {active=(mode=="truecolor")}
-      /^256-color terminal:/ {active=(mode=="256color")}
-      /^16-color terminal:/ {active=(mode=="16color")}
-      /^8-color fallback:/ {active=(mode=="8color" || mode=="unknown")}
-      active && /^export / {print}
-    '
-    return 0
+    printf 'Using a compatible preset; the RGB picker requires true color.\n' >&2
+    print_theme "$mode"
+    return "$?"
   fi
-  [[ -t 0 && -t 2 ]] || { echo "Interactive mode requires a terminal." >&2; return 1; }
+  [[ -t 0 && -t 2 ]] || { printf 'Interactive mode requires a terminal.\n' >&2; return 1; }
   need_command fzf || return 1
-  echo >&2
-  echo "==============================" >&2
-  echo "LESS_TERMCAP RGB Color Picker" >&2
-  echo "==============================" >&2
-  echo "You will be prompted to select colors for man page text styles." >&2
-  read -r -p "Press Enter to start." || return 1
-
-  colors[mb]="$(pick_color "LESS_TERMCAP_mb blinking")" || return 1
-  colors[md]="$(pick_color "LESS_TERMCAP_md bold")" || return 1
-  colors[us]="$(pick_color "LESS_TERMCAP_us underline")" || return 1
-  colors[so_fg]="$(pick_color "LESS_TERMCAP_so foreground")" || return 1
-  colors[so_bg]="$(pick_color "LESS_TERMCAP_so background")" || return 1
-
-  echo
-  echo "==============================" >&2
-  echo "Your custom LESS_TERMCAP theme" >&2
-  echo "==============================" >&2
-  echo
-  echo "export LESS_TERMCAP_mb=\$'\e[1;38;2;${colors[mb]}m'"
-  echo "export LESS_TERMCAP_md=\$'\e[1;38;2;${colors[md]}m'"
-  echo "export LESS_TERMCAP_us=\$'\e[1;38;2;${colors[us]}m'"
-  echo "export LESS_TERMCAP_so=\$'\e[1;48;2;${colors[so_bg]};38;2;${colors[so_fg]}m'"
-  echo "export LESS_TERMCAP_me=\$'\e[0m'"
-  echo "export LESS_TERMCAP_se=\$'\e[0m'"
-  echo "export LESS_TERMCAP_ue=\$'\e[0m'"
-  echo
-  echo "Paste the block above into ~/.bashrc and run: source ~/.bashrc" >&2
+  printf '\nLESS_TERMCAP RGB Color Picker\nSelect colors for each man-page text style.\n' >&2
+  printf 'Press Enter to start.' >&2
+  read -r || return 1
+  for key in "${target_keys[@]}"; do
+    colors[$key]="$(pick_color "${prompts[$key]}")" || return 1
+  done
+  # Emit nothing until every selection succeeds, avoiding partial themes.
+  printf '\nYour custom LESS_TERMCAP theme\n' >&2
+  for key in mb md us; do
+    print_export "$key" "1;38;2;${colors[$key]}"
+  done
+  print_export so "1;48;2;${colors[so_bg]};38;2;${colors[so_fg]}"
+  print_resets
+  printf 'Review the exports before adding them to ~/.bashrc, then run: source ~/.bashrc\n' >&2
 }
 
-case "${1:-}" in
-  -h|--help)
-    show_help
-    ;;
-  -v|--version)
-    show_version
-    ;;
-  --preset|--presets)
-    print_presets
-    ;;
-  "")
-    run_wizard
-    ;;
-  *)
-    echo "Unknown option: $1" >&2
-    echo "Run './termcap_auto_wizard.sh --help' for usage." >&2
-    exit 2
-    ;;
-esac
+main() {
+  if (( $# > 1 )); then
+    printf 'Expected at most one option. Run --help for usage.\n' >&2
+    return 2
+  fi
+  case "${1:-}" in
+    -h|--help) show_help ;;
+    -v|--version) printf 'Termcap Auto Wizard %s\n' "$VERSION" ;;
+    --preset|--presets) print_presets ;;
+    '') run_wizard ;;
+    *) printf 'Unknown option: %s\nRun --help for usage.\n' "$1" >&2; return 2 ;;
+  esac
+}
 
+# Allow tests to load functions without starting an interactive wizard.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then main "$@"; fi

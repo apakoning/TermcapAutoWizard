@@ -50,7 +50,23 @@ bash -n termcap_auto_wizard.sh
 python3 -m unittest discover -s tests -v
 ```
 
-Regression checks cover colour-mode fallback, valid RGB output and cancellation without modifying a real shell profile.
+Regression checks use a pseudo-terminal and a controlled picker to cover all 125 palette colours, label/swatch agreement, colour-mode fallback, RGB ranges, cancellation and picker failures, shell-safe output, and argument validation. They do not modify a real shell profile.
+
+## Script structure
+
+- An ordered key array controls the five prompts; an associative array holds their labels.
+- A single step array generates the RGB cube using Bash built-in `printf`.
+- Shared export and reset functions format both presets and custom themes.
+- Presets are selected directly, without parsing printed text through `awk`.
+- No export lines are emitted until every custom selection succeeds.
+
+Redirect stdout to save a generated theme while keeping the terminal attached for prompts:
+
+```bash
+bash termcap_auto_wizard.sh > my-man-colors.sh
+```
+
+Review that file before sourcing it or copying it into your shell configuration. A cancelled run leaves no theme in the output file.
 
 ## License
 
