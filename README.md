@@ -2,7 +2,7 @@
 
 [![Checks](https://github.com/apakoning/TermcapAutoWizard/actions/workflows/checks.yml/badge.svg)](https://github.com/apakoning/TermcapAutoWizard/actions/workflows/checks.yml)
 
-Generate `LESS_TERMCAP_*` settings to make manual pages easier to read. The Bash wizard detects terminal colour support and selects a compatible preset. True-colour terminals also get an interactive RGB picker.
+A Bash tool that makes Linux manual pages easier to read by adding colour to headings and highlighted text. It detects your terminal's colour capabilities and helps you choose a compatible theme, including custom colours on supported terminals.
 
 ## Quick start
 
