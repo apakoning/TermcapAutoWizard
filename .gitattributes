@@ -1,2 +1,5 @@
 * text=auto eol=lf
 *.png binary
+
+# Regression tests are support code, not the shipped Bash tool.
+tests/** linguist-vendored
